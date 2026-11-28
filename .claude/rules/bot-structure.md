@@ -1,6 +1,6 @@
 # Estructura y calidad del bot
 
-Stack: **Node.js + TypeScript + npm + MongoDB**. Deploy: **HiddenCloud**. Detalle: [context/platform/stack.md](context/platform/stack.md) y [context/platform/structure.md](context/platform/structure.md).
+Stack: **Node.js + TypeScript + npm + MongoDB**. Deploy: **Azure VM** (systemd). Detalle: [context/platform/stack.md](context/platform/stack.md) y [context/platform/structure.md](context/platform/structure.md).
 
 ## Agrupar por contexto, no por capa técnica
 
