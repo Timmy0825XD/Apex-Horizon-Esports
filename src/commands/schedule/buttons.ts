@@ -182,10 +182,13 @@ async function claimSeat(interaction: ButtonInteraction, guild: Guild, schedule:
     await privateReply(interaction, "error", "Ticket missing", "The battle ticket for this schedule could not be opened.");
     return;
   }
+  // Once the T-10 reminder is out its staff check has no Present button for this seat, and T-0 releases
+  // anyone unconfirmed: a claim this close to the start is the presence check itself.
+  const confirmedOnClaim = schedule.reminderPhase !== "pending";
   // Reserve the seat only if it is still empty: two members pressing at once must not both win.
   const reserved = await prisma.schedule.updateMany({
     where: { id: schedule.id, ...seatHeldBy(seat, null) },
-    data: seatWrite(seat, interaction.user.id, false),
+    data: seatWrite(seat, interaction.user.id, confirmedOnClaim),
   });
   if (reserved.count === 0) {
     const winner = await prisma.schedule.findUnique({ where: { id: schedule.id }, select: { judgeId: true, recorderId: true } });
