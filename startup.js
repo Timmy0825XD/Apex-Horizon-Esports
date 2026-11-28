@@ -1,6 +1,6 @@
 'use strict';
 
-// HiddenCloud entrypoint. Upload this file once to the container root.
+// Deploy entrypoint (Azure VM, run by systemd from /opt/apex).
 // Each boot fetches develop into ./apex-horizon, installs, builds, and starts the bot.
 // Secrets come from apex-horizon/.env. That file is kept across clone and update.
 
