@@ -1,5 +1,6 @@
 import type { AutocompleteInteraction } from "discord.js";
 import { prisma } from "../../lib/prisma.js";
+import { roundTitle } from "../room/labels.js";
 import { isObjectId, whereActive } from "./store.js";
 
 export async function respondTournamentChoices(interaction: AutocompleteInteraction): Promise<void> {
@@ -30,6 +31,7 @@ export async function respondAttendanceMatches(interaction: AutocompleteInteract
   const rows = await prisma.attendance.findMany({
     where: whereActive({ guildId, tournamentId }),
     select: { challongeMatchId: true },
+    orderBy: { createdAt: "desc" },
   });
   const ids = rows.map((row) => row.challongeMatchId);
   const matches = ids.length
@@ -40,7 +42,10 @@ export async function respondAttendanceMatches(interaction: AutocompleteInteract
   const choices = rows
     .map((row) => {
       const match = byId.get(row.challongeMatchId);
-      const name = match ? `${match.player1Name} vs ${match.player2Name}` : `Match ${row.challongeMatchId}`;
+      // Same teams can meet in several rounds, so the round is what tells the choices apart.
+      const stage = match?.round == null ? null : match.group ? `Group ${match.group} · ${roundTitle(match.round)}` : roundTitle(match.round);
+      const teams = match ? `${match.player1Name} vs ${match.player2Name}` : `Match ${row.challongeMatchId}`;
+      const name = stage ? `${teams} · ${stage}` : teams;
       return { name: name.slice(0, 100), value: String(row.challongeMatchId) };
     })
     .filter((choice) => !query || choice.name.toLowerCase().includes(query))

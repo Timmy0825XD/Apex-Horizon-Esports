@@ -78,6 +78,8 @@ La respuesta efímera es un Components V2 verde:
 | match | STRING (Autocomplete) | Sí |
 | link | STRING | Sí |
 
+El autocomplete de `match` (también en `/link delete`) lista las asistencias activas del torneo, de la más reciente a la más antigua, como `A vs B · Losers Round 3` (`Group X · …` si hay grupos). La ronda va siempre porque los mismos equipos pueden cruzarse en varias rondas.
+
 Solo el recorder de esa asistencia, y con permiso de herramientas de asistencia. Máx. 7 YouTube en total. Rechaza URLs inválidas, duplicados exactos y una lista vacía. Reescribe los dos V2, publica en `events_links` solo las URLs nuevas y guarda ese message id. Llama `attachResultsLinks` con la lista completa. Audita `Recording Links Added`.
 
 La respuesta pública es un Components V2 verde con el mismo encabezado de partido que `mark`: `## Recording Links Added`, la fase en `-#`, el marcador en `###` y el torneo con el ticket. Después un separador y **Added** `N` · **Total** `N` of 7. Siguen botones de enlace solo para las URLs nuevas, numerados según su posición en la lista completa (`Recording 3`, `Recording 4`…). Separador y footer `Added by` con mención y la fecha y hora.
