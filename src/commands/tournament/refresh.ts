@@ -10,7 +10,7 @@ import { findBannedPlayers } from "./banned-ids.js";
 import { deferTournament, respondTournament } from "./respond.js";
 import { SheetError, loadParsedSheet } from "./sheet.js";
 import { findTournamentById, saveTournamentSheet, updateTournament } from "./store.js";
-import { tournamentBannedPlayersMessage, tournamentErrorMessage } from "./view.js";
+import { tournamentErrorMessage, tournamentRefreshBannedWarning } from "./view.js";
 
 /** Re-reads the tournament's Google Sheet and replaces the stored copy that tickets and schedules use. */
 export async function handleTournamentRefresh(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -44,11 +44,6 @@ export async function handleTournamentRefresh(interaction: ChatInputCommandInter
     }
     throw error;
   }
-  if (banned.length > 0) {
-    await respondTournament(interaction, tournamentBannedPlayersMessage(banned, "edit"));
-    return;
-  }
-
   let saved = current;
   if (parsed.format !== current.format || parsed.additionalFieldCount !== current.additionalFieldCount) {
     saved = await updateTournament(
@@ -75,8 +70,9 @@ export async function handleTournamentRefresh(interaction: ChatInputCommandInter
             ].join("\n"),
           ),
         ),
+      ...(banned.length > 0 ? [tournamentRefreshBannedWarning(banned)] : []),
     ],
   });
 
-  await auditTournamentRefresh(interaction, guild, settings, saved, parsed.teams.length);
+  await auditTournamentRefresh(interaction, guild, settings, saved, parsed.teams.length, banned.length);
 }

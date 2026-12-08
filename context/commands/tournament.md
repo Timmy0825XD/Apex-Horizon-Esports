@@ -37,7 +37,7 @@ Valida bracket + layout de la hoja. Cada jugador tiene **5** columnas (tag, Disc
 
 **Para qué:** Volver a leer la Google Sheet del torneo (mismo `sheet_link`) y **reemplazar la copia almacenada**. Tickets (`/room`, auto-room) y schedules leen esa copia, no Google: sin refresh, un cambio en la hoja (p. ej. otro capitán) no llega a ellos. Admin u Organiser. `id` (autocomplete, obligatorio).
 
-Cruza otra vez la lista oficial de IDs baneados; si hay coincidencias, **no** cambia nada y lista a los jugadores. Si el formato o los campos extra cambiaron, también los actualiza en el torneo. Los tickets ya abiertos y los schedules ya creados **no** se tocan. Responde con un V2 verde `## Sheet Refreshed` (entradas y formato). Audita (`Tournament sheet refreshed`).
+Cruza otra vez la lista oficial de IDs baneados, pero **no** bloquea: un ID puede banearse con el torneo en marcha y no se puede sacar de la lista de participantes. Si el formato o los campos extra cambiaron, también los actualiza en el torneo. Los tickets ya abiertos y los schedules ya creados **no** se tocan. Responde con un V2 verde `## Sheet Refreshed` (entradas y formato); si hay coincidencias, debajo va un V2 naranja de aviso que lista a los jugadores baneados. Audita (`Tournament sheet refreshed`, con el número de IDs baneados si hay).
 
 ## `/tournament delete`
 

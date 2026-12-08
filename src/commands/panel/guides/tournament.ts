@@ -47,8 +47,8 @@ export const tournamentGuides: GuideBook = {
   "tournament refresh": {
     steps: [
       "Pick the tournament. The bot reads its Google Sheet again, with the same link.",
-      "Every in-game ID is checked against the official ban list. If anyone is banned, the stored copy is not changed.",
-      "If all is fine, the stored copy is replaced. New tickets and schedules use the new roster.",
+      "The stored copy is replaced. New tickets and schedules use the new roster.",
+      "Every in-game ID is checked against the official ban list. Banned players are listed as a warning, but the refresh still goes through.",
     ],
     options: { id: pickTournament },
     notes: [

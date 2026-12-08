@@ -19,7 +19,7 @@ Un solo pozo de búsqueda para **todo el bot**. Cada copia recuerda de qué serv
 
 | Origen | Cuándo entra | Qué pasa después |
 |---|---|---|
-| `/tournament add` | Al crear el torneo se **copia** la sheet | Cruza in-game IDs con la lista oficial de baneados; si hay alguno, **no** crea. Si `/tournament edit` cambia `sheet_link`, esa copia se **reemplaza** (mismo cruce). `/tournament refresh` la vuelve a leer con el mismo link (mismo cruce). |
+| `/tournament add` | Al crear el torneo se **copia** la sheet | Cruza in-game IDs con la lista oficial de baneados; si hay alguno, **no** crea. Si `/tournament edit` cambia `sheet_link`, esa copia se **reemplaza** (mismo cruce). `/tournament refresh` la vuelve a leer con el mismo link; cruza igual, pero solo avisa y guarda la copia. |
 | `/sheet add` | Alta manual: **link + name**, o un **CSV** (nombre, link, sin headers; coma, `;` o tab) | Detecta formato y extra igual que add. Un link ya archivado se omite. |
 | `/sheet get` | Lookup por nombre, o CSV de todo el archivo | Lectura. Autocomplete global. No audita. |
 | `/tournament delete` | La config del torneo y sus partidos / salas / schedules / asistencias se borran | La sheet **pasa a histórico**. Sigue saliendo en `/sheet find player` / `/sheet get` (global). |
