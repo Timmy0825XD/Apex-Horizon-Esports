@@ -7,7 +7,7 @@ import { formatUser } from "../../lib/formatters.js";
 import { prisma } from "../../lib/prisma.js";
 import type { SheetTeam } from "../../lib/sheet.js";
 import { attachedFile, divider, headingWithThumbnail, textBlock, v2Flags } from "../../lib/v2.js";
-import { PAY_RATES, hasRecordingLink, isDefaultWin, payModeForFormat, payModeLabel } from "../attendance/payroll.js";
+import { PAY_RATES, isDefaultWin, payModeForFormat, payModeLabel } from "../attendance/payroll.js";
 import { whereActive } from "../attendance/store.js";
 import { groupLetters } from "../room/bracket.js";
 import { escapeDiscord } from "../room/labels.js";
@@ -25,7 +25,7 @@ export const MAX_SUBSTITUTES = 5;
 type BracketRead = {
   matches: Array<BracketMatch & { scoresCsv: string | null }>;
   live: boolean;
-  /** Participants on Challonge; null when it did not answer. */
+  /** Participants on Challonge; null when it did not answer. Only used when there is no stored roster. */
   participants: number | null;
   url: string | null;
   startedAt: Date | null;
@@ -136,7 +136,7 @@ function teamLines(teams: SheetTeam[]): SalaryTeam[] {
 
 /**
  * One row per bracket match, in bracket order. Pay follows attendance, so staff comes only from the active
- * mark. The box starts ticked when the match has a recording, or is a default win.
+ * mark. Link Upload starts at Yes on every row with a recorder: everything is paid unless the org says No.
  */
 export function salaryMatchLines(input: {
   matches: Array<BracketMatch & { scoresCsv: string | null }>;
@@ -170,7 +170,6 @@ export function salaryMatchLines(input: {
 
       const judgeId = mark?.judgeId ?? null;
       const recorderId = mark?.recorderId ?? null;
-      const links = (mark?.links ?? declared?.links ?? []).map((link) => link.trim()).filter(Boolean);
       const defaultWin = isDefaultWin(mark?.remark);
 
       let remarks = "";
@@ -188,10 +187,8 @@ export function salaryMatchLines(input: {
         score,
         judge: name(judgeId),
         recorder: name(recorderId),
-        updateSalary: recorderId ? defaultWin || hasRecordingLink(links) : null,
+        linkUpload: recorderId ? true : null,
         remarks,
-        scheduledBy: name(schedule?.createdBy),
-        links,
       };
     });
 }
@@ -262,7 +259,8 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
     const mode = payModeForFormat(tournament.format);
     const generatedAt = new Date();
     const teams = teamLines(roster ?? []);
-    const teamCount = bracket.participants ?? teams.length;
+    // Registered teams, as in the sheet's Number of teams; Challonge only when the roster is missing.
+    const teamCount = teams.length > 0 ? teams.length : (bracket.participants ?? 0);
     const prizes = prizePlan(tournament.format, teamCount, guild.memberCount);
     const filename = `${slug(tournament.name)}-salary.xlsx`;
     const buffer = await buildSalaryBook({
@@ -285,19 +283,19 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
       teams,
     });
 
-    const unpaid = matches.filter((line) => line.recorder && line.updateSalary === false).length;
+    const defaultWins = matches.filter((line) => line.remarks === "Default win").length;
     const staffed = matches.filter((line) => line.judge || line.recorder).length;
     const heading = `# ${emojis.gold} Salary sheet`;
     const summary = `**${escapeDiscord(tournament.name)}** · \`${tournament.format}\` · ${payModeLabel(mode)}`;
     const body = [
       `\`${matches.length}\` matches · \`${staffed}\` with staff · \`${staff.length}\` staff on the sheet`,
-      unpaid > 0
-        ? `${emojis.alert} \`${unpaid}\` ${unpaid === 1 ? "match has" : "matches have"} no recording: **Update Salary** is unticked and the row is orange.`
-        : `${emojis.success} Every staffed match has a recording.`,
+      `Every match is paid by default. Set **Link Upload** to *No* where the recorder did not upload the video.${
+        defaultWins > 0 ? ` \`${defaultWins}\` ${defaultWins === 1 ? "default win is" : "default wins are"} not paid.` : ""
+      }`,
       prizes
         ? `Prizes for **${teamCount}** teams are set under **Prizepool**.${prizes.columns.item ? " Item / Ship is left for you." : ""}`
         : `**${teamCount}** teams is under the prize table (16+): **Prizepool** is left empty.`,
-      `*Organizers, helpers, and winner players are left empty to fill in.${substitutes > 0 ? ` Winners have room for \`${substitutes}\` ${substitutes === 1 ? "substitute" : "substitutes"}.` : ""}*`,
+      `*Organizers, helpers, the banner designer, and winner players are left empty to fill in.${substitutes > 0 ? ` Winners have room for \`${substitutes}\` ${substitutes === 1 ? "substitute" : "substitutes"}.` : ""}*`,
     ].join("\n");
     const footer = `-# Requested by ${formatUser(interaction.user.id)} · ${
       bracket.live ? "bracket read from Challonge" : "Challonge did not answer, bracket from the last ticket sync"

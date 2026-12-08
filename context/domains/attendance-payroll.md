@@ -32,7 +32,7 @@ Cada asistencia cae en una de tres cubetas:
 | Judge y Recorder son personas distintas | Judge en una, Recorder en otra |
 | La misma persona | **Judge & Recorder** (dual) |
 
-El link no cambia el salario en el bot. Recorder cobra su tarifa y la misma persona cobra dual aunque no haya YouTube. La única excepción es la hoja de `/tournament salary`: ahí la organización decide con **Update Salary** por partido (nace marcado si hay link o es `DW`); desmarcado, el recorder no cobra ese partido y la misma persona cobra solo como juez.
+El link no cambia el salario en el bot. Recorder cobra su tarifa y la misma persona cobra dual aunque no haya YouTube. La única excepción es la hoja de `/tournament salary`: ahí la organización decide con **Link Upload** por partido (*Yes* por defecto en todas las filas); en *No*, el recorder no cobra ese partido y la misma persona cobra solo como juez. En esa hoja los `DW` **no se pagan** (valen 0 para juez y recorder).
 
 `/attendance report` incluye los DW siempre. `/staff work` y `/get sheet` los omiten salvo `include_default_wins` o `include_default_win_salary`.
 
@@ -51,7 +51,7 @@ El link no cambia el salario en el bot. Recorder cobra su tarifa y la misma pers
 | `/staff work` | Tablero del torneo: matches y rounds por persona. No muestra oro |
 | `/get sheet` | Excel. La tarifa sale del formato guardado del torneo, no de `tournament_type` |
 | `/tournament report` | Excel del torneo: avance del bracket, pendientes, schedules, asistencia activa, rounds y games por persona, resultados declarados y configuración. No escribe oro. Organiser. Efímero |
-| `/tournament salary` | Excel de salarios del torneo: staff con oro por fórmula, todos los partidos con **Update Salary**, equipos y links. Organizers, helpers y ganadores vacíos. Organiser. Efímero |
+| `/tournament salary` | Excel de salarios del torneo: staff con oro por fórmula, todos los partidos con **Link Upload**, equipos y premios. Organizers, helpers y ganadores vacíos. Organiser. Efímero |
 
 Se paga y se evalúa a partir de la **asistencia**, no del bracket.
 
