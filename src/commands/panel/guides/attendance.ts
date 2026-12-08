@@ -80,7 +80,7 @@ export const attendanceGuides: GuideBook = {
       "Use it to pay the staff at the end of a tournament.",
       "Export it before {/tournament delete}, because deleting the tournament removes its attendance.",
     ],
-    related: ["attendance report", "tournament report"],
+    related: ["attendance report", "tournament salary", "tournament report"],
   },
   "link add": {
     steps: [
