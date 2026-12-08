@@ -11,6 +11,7 @@ import { handleTournamentInfo } from "./info.js";
 import { handleTournamentList } from "./list.js";
 import { handleTournamentRefresh } from "./refresh.js";
 import { handleTournamentReport } from "./report.js";
+import { handleTournamentSalary } from "./salary.js";
 import { handleTournamentRole, handleTournamentRoleButton, isTournamentRoleButton } from "./role.js";
 import { handleTournamentValidate } from "./validate.js";
 
@@ -62,6 +63,10 @@ export async function handleTournamentSlash(interaction: ChatInputCommandInterac
   }
   if (sub === "report") {
     await handleTournamentReport(interaction);
+    return;
+  }
+  if (sub === "salary") {
+    await handleTournamentSalary(interaction);
   }
 }
 
@@ -72,7 +77,7 @@ export async function handleTournamentAuto(interaction: AutocompleteInteraction)
   }
 
   const sub = interaction.options.getSubcommand(false);
-  const organiserOnly = sub === "role" || sub === "validate" || sub === "report";
+  const organiserOnly = sub === "role" || sub === "validate" || sub === "report" || sub === "salary";
   const adminOrOrganiser = sub === "add" || sub === "edit" || sub === "refresh" || sub === "delete" || sub === "info" || sub === "list";
   if (organiserOnly && !(await canUseTournamentRole(interaction))) {
     await interaction.respond([]);

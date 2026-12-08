@@ -311,6 +311,18 @@ Ninguna.
 
 - `admin_role` no entra. Administrator de Discord entra por Organiser.
 
+### `/tournament salary`
+
+- [ ] Admin
+- [x] Organiser
+- [ ] Helper
+- [ ] Staff
+- [ ] Juez
+- [ ] Grabador
+- [ ] Público
+
+- `admin_role` no entra. Administrator de Discord entra por Organiser.
+
 ### `/tournament role`
 
 - [ ] Admin

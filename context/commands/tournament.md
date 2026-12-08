@@ -99,6 +99,44 @@ El libro tiene siete hojas, en este orden. Los nombres de usuario, rol y canal v
 | Baja | Asistencia activa sin grabaciones, salvo `DW`. | `/link add` |
 | Baja | Partido abierto en el bracket sin ticket. | `/room create` |
 
+## `/tournament salary`
+
+**Para qué:** Exportar la hoja de salarios del torneo. **Organiser**. Efímero. No muta. No audita.
+
+| Campo | Tipo | Obligatorio | Uso |
+|---|---|---|---|
+| tournament | STRING (Autocomplete) | Sí | Torneo a pagar |
+| substitutes | INTEGER (0–5) | No | Filas de suplente en cada bloque de ganadores. Vacío = 0 |
+
+Lee el bracket de Challonge **una vez** (link público, fecha de inicio y de fin). Si Challonge no responde, usa los partidos guardados en la última sincronización de salas, deja las fechas y el link en `—` y lo dice en el pie. No escribe nada en el almacén.
+
+**Respuesta (Components V2):** icono del servidor, `# Salary sheet`, torneo · formato · tabla de pago. Una línea con partidos, partidos con staff y staff en la hoja; otra con cuántos partidos no tienen grabación (o que todos la tienen); otra con los premios del tramo (o que Prizepool queda vacío por tener menos de 16 equipos); y la nota de que organizers, helpers y los jugadores ganadores van vacíos. Luego el **File** `.xlsx` y el pie con quién lo pidió y de dónde salió el bracket.
+
+El libro tiene cuatro hojas, en negro y dorado del servidor con el rojo como línea de acento:
+
+| Hoja | Qué lleva |
+|---|---|
+| Salary | Título del torneo y el logo del servidor. **Tournament details**: nombre, formato, número de equipos (fórmula sobre Teams), servidor, inicio, fin, link del bracket y tabla de pago. **Salary summary**: tarifas, partidos en el bracket, partidos con marcador, grabaciones no contadas, staff pagado y oro total. **Staff works**: una fila por persona con asistencia activa (Discord name y el Game ID de `/staff info`; vacío si no lo tiene). Juez, recorder y juez + recorder salen por fórmula de la hoja Matches; las tarifas son las del formato. Bonus a mano, total de oro, conversión (lista *Artcoin*, *Gold*, *VIP + AC*, *VIP + Gold*, *Other*) y salario final. Fila total. **Organizers** (2 filas) y **Helpers** (3 filas), vacíos: nombre, salario, MW ID, DC ID, schedules tomados (fórmula: cuenta los schedules que creó el nombre escrito) y remarks. **1st / 2nd / 3rd place**: jugadores vacíos según el formato (`4vs4` = 4) más `substitutes`, con la lista *Legend*, *Hero*, *None* en Current Title. Bajo **Prizepool** van las columnas del premio de ese puesto (ver abajo), repetido en cada jugador. |
+| Matches | Cada partido del bracket, de la primera llave a la última, en orden de bracket: fase, partido, marcador, juez, recorder, **Update Salary**, remarks, unidades pagadas (games en `4vs4`/`5vs5`, 1 por partido en el resto), si es la misma persona y quién creó el schedule. |
+| Teams | Todos los equipos de la copia almacenada de la hoja: nombre, jugadores, Game IDs y Discord IDs (uno por línea). |
+| Links | Una fila por partido, en orden de bracket, con el recorder y una columna por video. Sin video, en blanco. |
+
+**Staff y marcador.** El juez y el recorder salen solo de la **asistencia activa** (se paga por asistencia). Un partido sin asistencia queda sin staff; si tiene resultado declarado, su remark dice *No attendance mark*. El marcador sale de la asistencia, si no del resultado declarado, si no del bracket cuando el partido está completo.
+
+**Update Salary.** Es `TRUE` / `FALSE` con lista, solo en filas con recorder. Nace marcado si la asistencia tiene al menos un link o es `DW`. Desmarcado: la fila se pinta naranja y ese partido **no** se le cuenta al recorder. Al juez se le cuenta siempre. Si la misma persona fue juez y recorder, cobra la tarifa dual con la casilla marcada y la de juez sin ella.
+
+**Premios.** Salen del formato y del número de equipos (participantes de Challonge; si no responde, los equipos de la hoja). Bajo **Prizepool** solo aparecen las columnas que el tramo usa: **Title**, **AC**, **HD**, **Premium (days)** e **Item / Ship**. Item / Ship sale vacío para llenarlo a mano y solo existe con **64+ equipos** en servidores de **más de 4000 miembros**. Con menos de 16 equipos no hay tramo: Prizepool es una sola columna vacía.
+
+| Equipos | 1vs1 / 2vs2 | 3vs3 | 4vs4 / 5vs5 |
+|---|---|---|---|
+| 16–31 | 1) 1000 AC + 5000 HD · 2) 500 AC + 2500 HD · 3) 250 AC + 1000 HD | 1) Hero 1500 AC + 7500 HD · 2) 1000 AC + 5000 HD · 3) 500 AC + 2500 HD | 1) Legend 2000 AC + 10000 HD + 30d · 2) Hero 1500 AC + 7500 HD + 14d · 3) 1000 AC + 5000 HD + 7d |
+| 32–63 | 1) Legend 1500 AC + 10000 HD + 30d · 2) Hero 1000 AC + 5000 HD + 14d · 3) 500 AC + 2500 HD + 7d | 1) Legend 2000 AC + 10000 HD + 30d · 2) Hero 1250 AC + 7500 HD + 14d · 3) 750 AC + 5000 HD + 7d | 1) Legend 2500 AC + 10000 HD + 30d · 2) Hero 1500 AC + 7500 HD + 14d · 3) 1000 AC + 5000 HD + 7d |
+| 64+ | 1) Legend 2500 AC + 15000 HD + 30d · 2) Hero 1500 AC + 10000 HD + 14d · 3) 1000 AC + 5000 HD + 7d | 1) Legend 2500 AC + 15000 HD + 30d · 2) Hero 1500 AC + 10000 HD + 14d · 3) 1000 AC + 5000 HD + 7d | 1) Legend 3000 AC + 15000 HD + 30d · 2) Hero 2000 AC + 10000 HD + 14d · 3) 1000 AC + 5000 HD + 7d |
+
+`Legend` es *Hero → Legend*. En servidores de más de 4000 miembros, 64+ equipos suma 1) Current Gacha-ship · 2) Current Gacha-item · 3) Current Event-Pass-item (columna Item / Ship). Cuando hay ship, el bloque del **1st place** lleva además **Owns Ship**, una lista *Yes* / *No* vacía para marcar si el jugador ya tiene esa nave.
+
+**Salario final.** `Artcoin` = oro / 10 truncado (`AC`), `Gold` = oro (`HD`), `VIP + AC` = AC − 1600, `VIP + Gold` = oro − 16000 (`bp_vip`). `Other` queda vacío.
+
 ## `/tournament role`
 
 **Para qué:** Dar un rol Discord a jugadores de un torneo operable, por columna de **Discord ID**. **Organiser**. Lee la hoja **viva**. Audita si se asignó al menos un rol.
