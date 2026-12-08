@@ -169,4 +169,24 @@ export const tournamentSlash = new SlashCommandBuilder()
           .setRequired(true)
           .setAutocomplete(true),
       ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("salary")
+      .setDescription("Export the staff salary sheet")
+      .addStringOption((option) =>
+        option
+          .setName("tournament")
+          .setDescription("Tournament to pay")
+          .setRequired(true)
+          .setAutocomplete(true),
+      )
+      .addIntegerOption((option) =>
+        option
+          .setName("substitutes")
+          .setDescription("Substitute rows per winning team (0 if empty)")
+          .setRequired(false)
+          .setMinValue(0)
+          .setMaxValue(5),
+      ),
   );

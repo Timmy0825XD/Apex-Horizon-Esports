@@ -104,6 +104,24 @@ export const tournamentGuides: GuideBook = {
     ],
     related: ["get sheet", "staff work"],
   },
+  "tournament salary": {
+    steps: [
+      "Pick the tournament. Add `substitutes` if the winning teams need rows for them.",
+      "The bot reads the bracket and builds the salary sheet: every match from the first to the last, with its score, judge, and recorder.",
+      "Judges and recorders are paid by formula from the **Matches** sheet. Untick **Update Salary** on a row when the recorder did not upload the video: the row turns orange and that recorder is not paid for it.",
+    ],
+    options: {
+      tournament: pickTournament,
+      substitutes: "Extra player rows in each winner block. Empty means none.",
+    },
+    notes: [
+      "Organizers, helpers, and winner players come empty, ready to fill in.",
+      "Prizes under **Prizepool** follow the format and the number of teams. **Item / Ship** is left for you.",
+      "It also has a **Teams** sheet and a **Links** sheet with the videos of each match.",
+      "It only reads. Nothing changes.",
+    ],
+    related: ["tournament report", "staff work"],
+  },
   "tournament role": {
     steps: [
       "Pick the tournament and the role.",

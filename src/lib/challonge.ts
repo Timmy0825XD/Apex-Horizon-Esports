@@ -35,6 +35,10 @@ export type ChallongeBracket = {
   state: string;
   participants: ChallongeParticipant[];
   matches: ChallongeMatch[];
+  /** Public bracket page, when Challonge sends it. */
+  fullUrl?: string | null;
+  startedAt?: Date | null;
+  completedAt?: Date | null;
 };
 
 export class ChallongeError extends Error {
@@ -208,6 +212,14 @@ function unwrap<T extends object>(row: unknown, key: string): T | null {
   return row as T;
 }
 
+function asDate(value: unknown): Date | null {
+  if (typeof value !== "string" || !value.trim()) {
+    return null;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function asId(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -246,6 +258,9 @@ export async function fetchChallongeBracket(id: string, apiKey: string): Promise
       state?: string;
       participants?: unknown[];
       matches?: unknown[];
+      full_challonge_url?: string | null;
+      started_at?: string | null;
+      completed_at?: string | null;
     };
   };
   const tournament = body.tournament;
@@ -283,6 +298,9 @@ export async function fetchChallongeBracket(id: string, apiKey: string): Promise
     state: tournament.state ?? "unknown",
     participants,
     matches,
+    fullUrl: tournament.full_challonge_url?.trim() || null,
+    startedAt: asDate(tournament.started_at),
+    completedAt: asDate(tournament.completed_at),
   };
 }
 
