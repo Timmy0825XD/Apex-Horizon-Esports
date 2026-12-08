@@ -49,6 +49,14 @@ export type SalaryMatchLine = {
 
 export type SalaryStaffLine = { name: string; gameId: string };
 
+/** An organizer or helper picked on the command. The name is the Discord username, as in Staff Works. */
+export type SalaryOfficer = { name: string; gameId: string; discordId: string };
+
+export type SalaryPlayer = { name: string; gameId: string; title: string; discordId: string };
+
+/** A podium team picked on the command, players in slot order (captain first). */
+export type SalaryPodiumTeam = { place: 1 | 2 | 3; team: string; players: SalaryPlayer[] };
+
 export type SalaryTeam = { name: string; players: string[]; gameIds: string[]; discordIds: string[] };
 
 export type SalaryBookInput = {
@@ -69,6 +77,10 @@ export type SalaryBookInput = {
   substitutes: number;
   /** Prizes by format and number of teams; null when the table has no tier for it. */
   prizes: PrizePlan;
+  /** Picked on the command; a missing entry leaves its row empty. */
+  organisers?: Array<SalaryOfficer | null>;
+  helpers?: Array<SalaryOfficer | null>;
+  podium?: SalaryPodiumTeam[];
   teams: SalaryTeam[];
 };
 
@@ -78,6 +90,86 @@ export const BANNER_ROWS = 1;
 
 /** Default salary in gold per row of each block; the org can change it on the sheet. */
 export const OFFICER_SALARY = { organiser: 26000, helper: 10000, banner: 5000 } as const;
+
+type OfficerColumn =
+  | "label"
+  | "name"
+  | "salary"
+  | "bonus"
+  | "staffWork"
+  | "total"
+  | "conversion"
+  | "final"
+  | "mwId"
+  | "dcId"
+  | "remarks";
+
+const OFFICER_LABELS: Record<OfficerColumn, string> = {
+  label: "Sl. No.",
+  name: "Name",
+  salary: "Salary\n(Gold)",
+  bonus: "Bonus / Gift\n(from Org)",
+  staffWork: "Staff Work\n(Gold)",
+  total: "Total Amount\nof Gold",
+  conversion: "Conversion\n1000HD = 100AC",
+  final: "Final Salary",
+  mwId: "MW ID",
+  dcId: "DC ID",
+  remarks: "Remarks",
+};
+
+type OfficerBlock = {
+  heading: string;
+  label: (index: number) => string;
+  rows: number;
+  salary: number;
+  /** A Bonus / Gift column, added to the total. */
+  bonus: boolean;
+  /** Collects the person's Staff Works gold, and Staff Works stops paying it. */
+  staffWork: boolean;
+};
+
+const ORGANISER_BLOCK: OfficerBlock = {
+  heading: "ORGANIZERS",
+  label: (index) => (index === 0 ? "Head Organizer" : `Organizer ${index + 1}`),
+  rows: ORGANISER_ROWS,
+  salary: OFFICER_SALARY.organiser,
+  bonus: false,
+  staffWork: true,
+};
+const HELPER_BLOCK: OfficerBlock = {
+  heading: "HELPERS",
+  label: (index) => `Helper ${index + 1}`,
+  rows: HELPER_ROWS,
+  salary: OFFICER_SALARY.helper,
+  bonus: true,
+  staffWork: true,
+};
+/** The banner designer stands apart from staff pay: base salary plus bonus only. */
+const BANNER_BLOCK: OfficerBlock = {
+  heading: "BANNER DESIGNER",
+  label: () => "Banner Designer",
+  rows: BANNER_ROWS,
+  salary: OFFICER_SALARY.banner,
+  bonus: true,
+  staffWork: false,
+};
+
+function officerColumns(block: OfficerBlock): OfficerColumn[] {
+  return [
+    "label",
+    "name",
+    "salary",
+    ...(block.bonus ? (["bonus"] as const) : []),
+    ...(block.staffWork ? (["staffWork"] as const) : []),
+    "total",
+    "conversion",
+    "final",
+    "mwId",
+    "dcId",
+    "remarks",
+  ];
+}
 
 function solid(argb: string): Fill {
   return { type: "pattern", pattern: "solid", fgColor: { argb } };
@@ -149,6 +241,12 @@ function text(cell: Cell, value: string): void {
   cell.numFmt = "@";
 }
 
+/** A one-line ID (game ID, Discord ID): never wraps, shrinks to the column instead. */
+function idText(cell: Cell, value: string): void {
+  text(cell, value);
+  cell.alignment = { ...cell.alignment, wrapText: false, shrinkToFit: true };
+}
+
 function list(cell: Cell, options: readonly string[]): void {
   cell.dataValidation = {
     type: "list",
@@ -158,6 +256,15 @@ function list(cell: Cell, options: readonly string[]): void {
     errorTitle: "Pick a value",
     error: `Use one of: ${options.join(", ")}.`,
   };
+}
+
+/** Current Title from the sheet text: Legend, Hero, or None. */
+export function titleOf(raw: string): string {
+  const value = raw.trim().toLowerCase();
+  if (value.includes("legend")) {
+    return "Legend";
+  }
+  return value.includes("hero") ? "Hero" : "None";
 }
 
 function placeLabel(place: 1 | 2 | 3): string {
@@ -240,13 +347,21 @@ export function staffWork(
   return work;
 }
 
-/** The final salary text the formula gives for the default conversion, Artcoin. */
-export function artcoinSalary(gold: number): string {
-  return `${Math.trunc(gold / 10)}AC`;
+/** Below this much gold the conversion starts on Gold: it would be under 100 AC. */
+export const GOLD_ONLY_BELOW = 1000;
+
+/** Conversion a row starts on: Gold under 1000 gold, Artcoin otherwise. The org can still change it. */
+export function defaultConversion(gold: number): "Artcoin" | "Gold" {
+  return gold < GOLD_ONLY_BELOW ? "Gold" : "Artcoin";
+}
+
+/** The final salary text the formula gives for the default conversion of that gold. */
+export function defaultSalary(gold: number): string {
+  return defaultConversion(gold) === "Gold" ? `${Math.round(gold)}HD` : `${Math.trunc(gold / 10)}AC`;
 }
 
 /** Staff Works shows this instead of an amount when the person is also an organizer or helper. */
-export const PAID_AS_OFFICER = "Paid in Org / Helper / Banner";
+export const PAID_AS_OFFICER = "Paid in Org / Helper";
 
 /**
  * Final salary from a gold total and a conversion cell (Staff Works: J and K of the row).
@@ -365,7 +480,7 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
       bodyCell(ws.getCell(row, col), zebra, col === 1 || col === 13 ? "left" : "center");
     }
     ws.getCell(row, 1).value = person.name;
-    text(ws.getCell(row, 2), person.gameId);
+    idText(ws.getCell(row, 2), person.gameId);
     formula(ws.getCell(row, 3), formulas.judge, work.judge);
     ws.getCell(row, 4).value = input.rates.judge;
     formula(ws.getCell(row, 5), formulas.recorder, work.recorder);
@@ -373,7 +488,7 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
     formula(ws.getCell(row, 7), formulas.dual, work.dual);
     ws.getCell(row, 8).value = input.rates.dual;
     formula(ws.getCell(row, 10), `C${row}*D${row}+E${row}*F${row}+G${row}*H${row}+N(I${row})`, gold);
-    ws.getCell(row, 11).value = "Artcoin";
+    ws.getCell(row, 11).value = defaultConversion(gold);
     ws.getCell(row, 11).font = font(TEXT, { bold: true });
     list(ws.getCell(row, 11), CONVERSION_OPTIONS);
     // Final Salary (column L) is written once the organizer and helper rows exist: see below.
@@ -404,73 +519,99 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
   }
   ws.getRow(totalRow).height = 22;
 
-  // Organizers and helpers: filled by hand. When a name typed here also sits in Staff Works, its staff gold
-  // is added to the officer's salary, and Staff Works stops paying it so nobody is paid twice.
+  // Organizers, helpers and banner designer. A person picked on the command fills name, MW ID and DC ID;
+  // the rest are typed by hand. Organizers and helpers also collect their Staff Works gold (looked up by
+  // name), and Staff Works stops paying them so nobody is paid twice. The banner designer stands apart:
+  // base salary plus bonus, and any staff work is paid on its own in Staff Works.
   const staffNames = `$A$${staffFirst}:$A$${staffLast}`;
   const staffTotals = `$J$${staffFirst}:$J$${staffLast}`;
+  const goldByName = new Map(staffRows.map((person, index) => [person.name, staffGold[index] ?? 0]));
   const officerNames: string[] = [];
+  const paidAsOfficer = new Set<string>();
   let row = totalRow + 2;
-  const officers = (heading: string, label: (index: number) => string, rows: number, salary: number) => {
-    section(ws, `A${row}:M${row}`, heading);
+  const officers = (block: OfficerBlock, people: Array<SalaryOfficer | null>) => {
+    const columns = officerColumns(block);
+    const at = (key: OfficerColumn) => columns.indexOf(key) + 1;
+    const remarks = at("remarks");
+    section(ws, `A${row}:M${row}`, block.heading);
     row += 1;
-    headerRow(ws, row, [
-      "Sl. No.",
-      "Name",
-      "Salary\n(Gold)",
-      "Staff Work\n(Gold)",
-      "Total Amount\nof Gold",
-      "Conversion\n1000HD = 100AC",
-      "Final Salary",
-      "MW ID",
-      "DC ID",
-      "Remarks",
-    ]);
-    ws.mergeCells(`J${row}:M${row}`);
+    headerRow(ws, row, columns.map((key) => OFFICER_LABELS[key]));
+    ws.mergeCells(row, remarks, row, 13);
     row += 1;
     const first = row;
-    for (let index = 0; index < rows; index += 1) {
+    for (let index = 0; index < block.rows; index += 1) {
+      const person = people[index] ?? null;
       const zebra = index % 2 === 1;
       for (let col = 1; col <= 13; col += 1) {
-        bodyCell(ws.getCell(row, col), zebra, col === 1 || col === 10 ? "left" : "center");
+        bodyCell(ws.getCell(row, col), zebra, col === 1 || col === remarks ? "left" : "center");
       }
-      ws.mergeCells(`J${row}:M${row}`);
-      ws.getCell(row, 1).value = label(index);
-      ws.getCell(row, 3).value = salary;
-      ws.getCell(row, 3).numFmt = NUMBER;
-      formula(ws.getCell(row, 4), `IF(B${row}="",0,SUMIF(${staffNames},B${row},${staffTotals}))`, 0);
-      ws.getCell(row, 4).numFmt = NUMBER;
-      formula(ws.getCell(row, 5), `N(C${row})+D${row}`, salary);
-      ws.getCell(row, 5).numFmt = NUMBER;
-      ws.getCell(row, 6).value = "Artcoin";
-      ws.getCell(row, 6).font = font(TEXT, { bold: true });
-      list(ws.getCell(row, 6), CONVERSION_OPTIONS);
-      formula(ws.getCell(row, 7), `IF(B${row}="","",${finalSalaryFormula(`E${row}`, `F${row}`)})`, "");
-      ws.getCell(row, 7).font = font(TEXT, { bold: true });
-      ws.getCell(row, 8).numFmt = "@";
-      ws.getCell(row, 9).numFmt = "@";
+      ws.mergeCells(row, remarks, row, 13);
+      const cell = (key: OfficerColumn) => ws.getCell(row, at(key));
+      const ref = (key: OfficerColumn) => `${ws.getColumn(at(key)).letter}${row}`;
+
+      cell("label").value = block.label(index);
+      if (person) {
+        cell("name").value = person.name;
+      }
+      cell("salary").value = block.salary;
+      cell("salary").numFmt = NUMBER;
+      const parts = [`N(${ref("salary")})`];
+      if (block.bonus) {
+        cell("bonus").numFmt = NUMBER;
+        parts.push(`N(${ref("bonus")})`);
+      }
+      let staff = 0;
+      if (block.staffWork) {
+        staff = person ? (goldByName.get(person.name) ?? 0) : 0;
+        formula(
+          cell("staffWork"),
+          `IF(${ref("name")}="",0,SUMIF(${staffNames},${ref("name")},${staffTotals}))`,
+          staff,
+        );
+        cell("staffWork").numFmt = NUMBER;
+        parts.push(ref("staffWork"));
+        if (person) {
+          paidAsOfficer.add(person.name);
+        }
+      }
+      const total = block.salary + staff;
+      formula(cell("total"), parts.join("+"), total);
+      cell("total").numFmt = NUMBER;
+      cell("conversion").value = defaultConversion(total);
+      cell("conversion").font = font(TEXT, { bold: true });
+      list(cell("conversion"), CONVERSION_OPTIONS);
+      formula(
+        cell("final"),
+        `IF(${ref("name")}="","",${finalSalaryFormula(ref("total"), ref("conversion"))})`,
+        person ? defaultSalary(total) : "",
+      );
+      cell("final").font = font(TEXT, { bold: true });
+      idText(cell("mwId"), person?.gameId ?? "");
+      idText(cell("dcId"), person?.discordId ?? "");
       ws.getRow(row).height = 20;
       row += 1;
     }
-    officerNames.push(`$B$${first}:$B$${row - 1}`);
+    if (block.staffWork) {
+      officerNames.push(`$B$${first}:$B$${row - 1}`);
+    }
     row += 1;
   };
-  officers(
-    "ORGANIZERS",
-    (index) => (index === 0 ? "Head Organizer" : `Organizer ${index + 1}`),
-    ORGANISER_ROWS,
-    OFFICER_SALARY.organiser,
-  );
-  officers("HELPERS", (index) => `Helper ${index + 1}`, HELPER_ROWS, OFFICER_SALARY.helper);
-  officers("BANNER DESIGNER", () => "Banner Designer", BANNER_ROWS, OFFICER_SALARY.banner);
+  officers(ORGANISER_BLOCK, input.organisers ?? []);
+  officers(HELPER_BLOCK, input.helpers ?? []);
+  officers(BANNER_BLOCK, []);
 
   // Staff Works final salary: the amount, unless the person is listed as an organizer or helper.
   const listedAsOfficer = (cell: string) => officerNames.map((range) => `COUNTIF(${range},${cell})`).join("+");
   staffRows.forEach((person, index) => {
     const staffRow = staffFirst + index;
+    let cached = "";
+    if (person.name) {
+      cached = paidAsOfficer.has(person.name) ? PAID_AS_OFFICER : defaultSalary(staffGold[index] ?? 0);
+    }
     formula(
       ws.getCell(staffRow, 12),
       `IF($A${staffRow}="","",IF(${listedAsOfficer(`$A${staffRow}`)}>0,"${PAID_AS_OFFICER}",${finalSalaryFormula(`J${staffRow}`, `K${staffRow}`)}))`,
-      person.name ? artcoinSalary(staffGold[index] ?? 0) : "",
+      cached,
     );
   });
 
@@ -479,7 +620,8 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
   for (const place of [1, 2, 3] as const) {
     const prizeColumns = prizeColumnsOf(input.prizes, place);
     const prize = input.prizes?.prizes.find((entry) => entry.place === place) ?? null;
-    section(ws, `A${row}:M${row}`, placeLabel(place));
+    const team = input.podium?.find((entry) => entry.place === place) ?? null;
+    section(ws, `A${row}:M${row}`, team ? `${placeLabel(place)} · ${team.team}` : placeLabel(place));
     row += 1;
 
     const tail = 3 + prizeColumns.length;
@@ -524,6 +666,10 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
       const substitute = index >= input.playersPerTeam;
       ws.getCell(row, 1).value =
         index === 0 ? "Player 1 (Captain)" : substitute ? `Player ${index + 1} (Substitute)` : `Player ${index + 1}`;
+      const player = team?.players[index] ?? null;
+      if (player) {
+        ws.getCell(row, 2).value = player.name;
+      }
       prizeColumns.forEach((column, offset) => {
         const cell = ws.getCell(row, 3 + offset);
         cell.numFmt = column.numFmt;
@@ -536,9 +682,12 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
           cell.font = font(TEXT, { bold: true });
         }
       });
-      ws.getCell(row, tail).numFmt = "@";
+      idText(ws.getCell(row, tail), player?.gameId ?? "");
+      if (player) {
+        ws.getCell(row, tail + 1).value = titleOf(player.title);
+      }
       list(ws.getCell(row, tail + 1), TITLE_OPTIONS);
-      ws.getCell(row, tail + 2).numFmt = "@";
+      idText(ws.getCell(row, tail + 2), player?.discordId ?? "");
       ws.getRow(row).height = 20;
       row += 1;
     }

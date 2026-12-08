@@ -113,9 +113,12 @@ export const tournamentGuides: GuideBook = {
     options: {
       tournament: pickTournament,
       substitutes: "Extra player rows in each winner block. Empty means none.",
+      "first second third": "Any member of the team in that place. The bot finds the team and fills in its players.",
+      "organizer_1 organizer_2 helper_1 helper_2 helper_3": "The person in that row. Name, MW ID and DC ID are filled in for you.",
     },
     notes: [
-      "Organizers (26000 gold), helpers (10000) and the banner designer (5000) come with their default salary and an empty name, ready to fill in.",
+      "Organizers (26000 gold), helpers (10000, plus bonus) and the banner designer (5000, plus bonus) come with their default salary. Rows you did not pick are left to fill in.",
+      "An organizer or helper who also worked as staff gets that gold added. The banner designer does not: it is paid on its own.",
       "Prizes under **Prizepool** follow the format and the number of teams. **Item / Ship** is left for you.",
       "It also has a **Teams** sheet with every registered team.",
       "If Excel opens it in Protected View, press **Enable Editing** to use the lists and recalculate.",

@@ -188,5 +188,19 @@ export const tournamentSlash = new SlashCommandBuilder()
           .setRequired(false)
           .setMinValue(0)
           .setMaxValue(5),
-      ),
+      )
+      .addUserOption((option) =>
+        option.setName("first").setDescription("A member of the 1st place team, to fill its players").setRequired(false),
+      )
+      .addUserOption((option) =>
+        option.setName("second").setDescription("A member of the 2nd place team, to fill its players").setRequired(false),
+      )
+      .addUserOption((option) =>
+        option.setName("third").setDescription("A member of the 3rd place team, to fill its players").setRequired(false),
+      )
+      .addUserOption((option) => option.setName("organizer_1").setDescription("Head Organizer").setRequired(false))
+      .addUserOption((option) => option.setName("organizer_2").setDescription("Organizer 2").setRequired(false))
+      .addUserOption((option) => option.setName("helper_1").setDescription("Helper 1").setRequired(false))
+      .addUserOption((option) => option.setName("helper_2").setDescription("Helper 2").setRequired(false))
+      .addUserOption((option) => option.setName("helper_3").setDescription("Helper 3").setRequired(false)),
   );
