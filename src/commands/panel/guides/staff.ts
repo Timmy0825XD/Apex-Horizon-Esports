@@ -129,8 +129,8 @@ export const staffGuides: GuideBook = {
     },
     notes: [
       "It is built from {/attendance mark}. A match without attendance does not count.",
-      "It shows work, not money. For pay, use {/attendance report}.",
+      "It shows work, not money. For pay, use {/attendance report} or {/tournament salary}.",
     ],
-    related: ["attendance report", "get sheet"],
+    related: ["attendance report", "tournament salary", "get sheet"],
   },
 };
