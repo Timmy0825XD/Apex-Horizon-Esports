@@ -133,6 +133,7 @@ export async function auditTournamentRefresh(
   settings: GuildSettings,
   tournament: TournamentRecord,
   entries: number,
+  bannedCount: number,
 ): Promise<void> {
   await publishAudit({
     guild,
@@ -147,6 +148,7 @@ export async function auditTournamentRefresh(
           fact("Sheet", formatSheetLink(tournament.sheetLink)),
           fact("Entries", `\`${entries}\``),
           fact("Format", `\`${tournament.format}\``),
+          ...(bannedCount > 0 ? [fact("Banned IDs", `\`${bannedCount}\``)] : []),
         ],
       },
     ],

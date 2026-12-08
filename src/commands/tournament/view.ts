@@ -261,6 +261,26 @@ export function tournamentBannedPlayersMessage(hits: BannedPlayerHit[], kind: "a
   };
 }
 
+/** Refresh does not block on banned IDs: a ban can land mid-tournament, so it only warns. */
+export function tournamentRefreshBannedWarning(hits: BannedPlayerHit[]): ContainerBuilder {
+  const shown = hits.slice(0, MAX_BANNED_SHOWN);
+  const extra = hits.length - shown.length;
+  const title = hits.length === 1 ? "Banned in-game ID still listed" : "Banned in-game IDs still listed";
+  const count =
+    hits.length === 1
+      ? "One player on this roster is on the official banned-ID list."
+      : `**${hits.length}** players on this roster are on the official banned-ID list.`;
+  const more = extra > 0 ? `\n*And **${extra}** more.*` : "";
+
+  return new ContainerBuilder()
+    .setAccentColor(0xe67e22)
+    .addTextDisplayComponents(
+      textBlock(`## ${emojis.alert} ${title}`),
+      textBlock(`${count} The sheet was refreshed anyway. Handle them in their matches.`),
+      textBlock(`${shown.map(bannedPlayerLine).join("\n")}${more}`),
+    );
+}
+
 export function tournamentListMessage(tournaments: TournamentRecord[], guildId: string | null): InteractionReplyOptions {
   if (tournaments.length === 0) {
     return {
