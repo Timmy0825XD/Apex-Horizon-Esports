@@ -1,4 +1,4 @@
-import { AttachmentBuilder, ContainerBuilder, type ChatInputCommandInteraction, type Guild } from "discord.js";
+import { AttachmentBuilder, ContainerBuilder, type ChatInputCommandInteraction, type Guild, type User } from "discord.js";
 import type { Attendance, Schedule, Tournament } from "@prisma/client";
 import { emojis } from "../../emojis.js";
 import { fetchChallongeBracket, parseScoresCsv } from "../../lib/challonge.js";
@@ -14,7 +14,15 @@ import { escapeDiscord } from "../room/labels.js";
 import { requireOrganiser } from "./access.js";
 import { compareKeys, matchTitle, sortKey, stageContext, stageLabel, type BracketMatch } from "./report-checks.js";
 import { prizePlan } from "./prizes.js";
-import { buildSalaryBook, type SalaryMatchLine, type SalaryTeam } from "./salary-book.js";
+import {
+  HELPER_ROWS,
+  ORGANISER_ROWS,
+  buildSalaryBook,
+  type SalaryMatchLine,
+  type SalaryOfficer,
+  type SalaryPodiumTeam,
+  type SalaryTeam,
+} from "./salary-book.js";
 import { deferTournament, respondTournament } from "./respond.js";
 import { findTournamentRoster, objectIdLike } from "./store.js";
 import { tournamentErrorMessage } from "./view.js";
@@ -122,12 +130,69 @@ function playersPerTeam(format: string): number {
   return Number.isInteger(size) && size > 0 ? size : 1;
 }
 
+/** Podium options of /tournament salary, in place order. */
+export const PODIUM_OPTIONS = ["first", "second", "third"] as const;
+const ORGANISER_OPTIONS = ["organizer_1", "organizer_2"] as const;
+const HELPER_OPTIONS = ["helper_1", "helper_2", "helper_3"] as const;
+
+function slotOrder(team: SheetTeam): SheetTeam["players"] {
+  return [...team.players].sort((left, right) => left.slot - right.slot);
+}
+
+/** The name a team goes by on the salary sheet: its team name, or the captain's tag in 1vs1. */
+export function salaryTeamName(team: SheetTeam): string {
+  return team.teamName.trim() || slotOrder(team)[0]?.discordTag.trim() || "—";
+}
+
+function playerName(player: SheetTeam["players"][number]): string {
+  return player.gameName.trim() || player.discordTag.trim();
+}
+
+/**
+ * Podium teams from a member picked per place: the registered team that has that Discord ID.
+ * Errors name the place that did not match.
+ */
+export function podiumTeams(
+  roster: SheetTeam[],
+  picks: Array<string | null>,
+): { teams: SalaryPodiumTeam[] } | { error: string } {
+  const teams: SalaryPodiumTeam[] = [];
+  const used = new Set<string>();
+  for (const [index, pick] of picks.entries()) {
+    if (!pick) {
+      continue;
+    }
+    const place = (index + 1) as 1 | 2 | 3;
+    const option = PODIUM_OPTIONS[index]!;
+    const team = roster.find((entry) => entry.players.some((player) => player.discordId.trim() === pick));
+    if (!team) {
+      return { error: `The member in \`${option}\` is not on any registered team of this tournament.` };
+    }
+    const name = salaryTeamName(team);
+    if (used.has(name)) {
+      return { error: `**${escapeDiscord(name)}** is picked for more than one place.` };
+    }
+    used.add(name);
+    teams.push({
+      place,
+      team: name,
+      players: slotOrder(team).map((player) => ({
+        name: playerName(player),
+        gameId: player.gameId.trim(),
+        title: player.currentTitle,
+        discordId: player.discordId.trim(),
+      })),
+    });
+  }
+  return { teams };
+}
+
 function teamLines(teams: SheetTeam[]): SalaryTeam[] {
   return teams.map((team) => {
-    const players = [...team.players].sort((left, right) => left.slot - right.slot);
+    const players = slotOrder(team);
     return {
-      name: team.teamName.trim() || players[0]?.discordTag.trim() || "—",
-      players: players.map((player) => player.gameName.trim() || player.discordTag.trim()),
+      name: salaryTeamName(team),
+      players: players.map(playerName),
       gameIds: players.map((player) => player.gameId.trim()),
       discordIds: players.map((player) => player.discordId.trim()),
     };
@@ -217,6 +282,10 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
     return;
   }
 
+  const pickedOrganisers = ORGANISER_OPTIONS.map((name) => interaction.options.getUser(name));
+  const pickedHelpers = HELPER_OPTIONS.map((name) => interaction.options.getUser(name));
+  const podiumPicks = PODIUM_OPTIONS.map((name) => interaction.options.getUser(name)?.id ?? null);
+
   try {
     const [marks, schedules, roster, bracket] = await Promise.all([
       prisma.attendance.findMany({
@@ -238,6 +307,12 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
         ids.add(schedule.createdBy);
       }
     }
+    const podium = podiumTeams(roster ?? [], podiumPicks);
+    if ("error" in podium) {
+      await respondTournament(interaction, tournamentErrorMessage("Unknown team", podium.error, false));
+      return;
+    }
+
     const [names, logo] = await Promise.all([loadNames(guild, ids), loadLogo(guild)]);
     const matches = salaryMatchLines({ matches: bracket.matches, marks, schedules, names });
 
@@ -247,14 +322,20 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
       staffIds.set(names.get(mark.judgeId) ?? mark.judgeId, mark.judgeId);
       staffIds.set(names.get(mark.recorderId) ?? mark.recorderId, mark.recorderId);
     }
+    const picked = [...pickedOrganisers, ...pickedHelpers].filter((user): user is User => user != null);
     const infos = await prisma.staffInfo.findMany({
-      where: { guildId: guild.id, userId: { in: [...staffIds.values()] } },
+      where: { guildId: guild.id, userId: { in: [...staffIds.values(), ...picked.map((user) => user.id)] } },
       select: { userId: true, gameId: true },
     });
     const gameIdOf = new Map(infos.map((info) => [info.userId, info.gameId]));
     const staff = [...staffIds.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([name, userId]) => ({ name, gameId: gameIdOf.get(userId) ?? "" }));
+    // Username, as Staff Works shows it, so the sheet can match the person's staff gold.
+    const officer = (user: User | null): SalaryOfficer | null =>
+      user ? { name: user.username, gameId: gameIdOf.get(user.id) ?? "", discordId: user.id } : null;
+    const organisers = pickedOrganisers.slice(0, ORGANISER_ROWS).map(officer);
+    const helpers = pickedHelpers.slice(0, HELPER_ROWS).map(officer);
 
     const mode = payModeForFormat(tournament.format);
     const generatedAt = new Date();
@@ -281,6 +362,9 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
       substitutes,
       prizes,
       teams,
+      organisers,
+      helpers,
+      podium: podium.teams,
     });
 
     const defaultWins = matches.filter((line) => line.remarks === "Default win").length;
@@ -295,7 +379,7 @@ export async function handleTournamentSalary(interaction: ChatInputCommandIntera
       prizes
         ? `Prizes for **${teamCount}** teams are set under **Prizepool**.${prizes.columns.item ? " Item / Ship is left for you." : ""}`
         : `**${teamCount}** teams is under the prize table (16+): **Prizepool** is left empty.`,
-      `*Organizers, helpers, the banner designer, and winner players are left empty to fill in.${substitutes > 0 ? ` Winners have room for \`${substitutes}\` ${substitutes === 1 ? "substitute" : "substitutes"}.` : ""}*`,
+      `*Organizers, helpers, and winners you did not pick are left empty to fill in.${substitutes > 0 ? ` Winners have room for \`${substitutes}\` ${substitutes === 1 ? "substitute" : "substitutes"}.` : ""}*`,
     ].join("\n");
     const footer = `-# Requested by ${formatUser(interaction.user.id)} · ${
       bracket.live ? "bracket read from Challonge" : "Challonge did not answer, bracket from the last ticket sync"

@@ -123,13 +123,120 @@ test("an organizer or helper who also worked as staff gets that gold, and Staff 
   assert.equal(ws.getCell(head, 6).value, "Artcoin");
   assert.deepEqual(ws.getCell(head, 6).dataValidation.formulae, ['"Artcoin,Gold,VIP + AC,VIP + Gold,Other"']);
   assert.match(formulaOf(ws.getCell(head, 7).value), new RegExp(`^IF\\(B${head}="","",IF\\(F${head}="Artcoin",INT\\(E${head}/10\\)`));
-  // Staff Works checks both officer blocks before paying.
+  // Staff Works checks the organizer and helper blocks before paying; the banner designer stands apart.
   const staffFinal = formulaOf(ws.getCell("L16").value);
-  // Organizers, helpers and banner designer: three blocks checked.
   assert.match(
     staffFinal,
-    /COUNTIF\(\$B\$\d+:\$B\$\d+,\$A16\)\+COUNTIF\(\$B\$\d+:\$B\$\d+,\$A16\)\+COUNTIF\(\$B\$\d+:\$B\$\d+,\$A16\)>0,"Paid in Org \/ Helper \/ Banner"/,
+    /IF\(COUNTIF\(\$B\$\d+:\$B\$\d+,\$A16\)\+COUNTIF\(\$B\$\d+:\$B\$\d+,\$A16\)>0,"Paid in Org \/ Helper"/,
   );
+});
+
+function officerRow(ws: import("exceljs").Worksheet, label: string): number {
+  let found = 0;
+  ws.eachRow((row, number) => {
+    if (row.getCell(1).value === label) {
+      found = number;
+    }
+  });
+  return found;
+}
+
+test("helpers have a bonus; the banner designer has a bonus and no staff work", async () => {
+  const wb = await read(await buildSalaryBook(input()));
+  const ws = wb.getWorksheet("Salary")!;
+  const header = (row: number) => [3, 4, 5, 6].map((col) => ws.getCell(row - 1, col).value);
+
+  const organiser = officerRow(ws, "Head Organizer");
+  assert.deepEqual(header(organiser), ["Salary\n(Gold)", "Staff Work\n(Gold)", "Total Amount\nof Gold", "Conversion\n1000HD = 100AC"]);
+
+  const helper = officerRow(ws, "Helper 1");
+  assert.deepEqual(header(helper), ["Salary\n(Gold)", "Bonus / Gift\n(from Org)", "Staff Work\n(Gold)", "Total Amount\nof Gold"]);
+  assert.equal(formulaOf(ws.getCell(helper, 6).value), `N(C${helper})+N(D${helper})+E${helper}`);
+
+  const banner = officerRow(ws, "Banner Designer");
+  assert.deepEqual(header(banner), ["Salary\n(Gold)", "Bonus / Gift\n(from Org)", "Total Amount\nof Gold", "Conversion\n1000HD = 100AC"]);
+  assert.equal(formulaOf(ws.getCell(banner, 5).value), `N(C${banner})+N(D${banner})`);
+  assert.doesNotMatch(JSON.stringify(ws.getRow(banner).values), /SUMIF/);
+});
+
+test("picked organizers and helpers fill name, MW ID and DC ID, and collect their staff gold", async () => {
+  const wb = await read(
+    await buildSalaryBook(
+      input({
+        organisers: [{ name: "judge.one", gameId: "MW111", discordId: "111111111111111111" }, null],
+        helpers: [null, { name: "help.two", gameId: "", discordId: "222222222222222222" }],
+      }),
+    ),
+  );
+  const ws = wb.getWorksheet("Salary")!;
+  const head = officerRow(ws, "Head Organizer");
+  assert.deepEqual(
+    [2, 8, 9].map((col) => ws.getCell(head, col).value),
+    ["judge.one", "MW111", "111111111111111111"],
+  );
+  const cached = (row: number, col: number) => (ws.getCell(row, col).value as { result?: unknown }).result;
+  // judge.one: 6 games as judge = 1950 gold on top of 26000.
+  assert.equal(cached(head, 4), 1950);
+  assert.equal(cached(head, 5), 27950);
+  assert.equal(cached(head, 7), "2795AC");
+  assert.equal(cached(16, 12), "Paid in Org / Helper");
+  assert.equal(ws.getCell(officerRow(ws, "Organizer 2"), 2).value ?? null, null);
+  const helper2 = officerRow(ws, "Helper 2");
+  assert.equal(ws.getCell(helper2, 2).value, "help.two");
+  assert.equal(ws.getCell(helper2, 10).value, "222222222222222222");
+});
+
+test("picked podium teams fill their players and the place heading", async () => {
+  const wb = await read(
+    await buildSalaryBook(
+      input({
+        podium: [
+          {
+            place: 2,
+            team: "Team B",
+            players: [
+              { name: "cap", gameId: "AAA", title: "[Hero]", discordId: "333333333333333333" },
+              { name: "two", gameId: "BBB", title: "", discordId: "444444444444444444" },
+            ],
+          },
+        ],
+      }),
+    ),
+  );
+  const ws = wb.getWorksheet("Salary")!;
+  let heading = 0;
+  ws.eachRow((row, number) => {
+    if (row.getCell(1).value === "2ND PLACE · Team B") {
+      heading = number;
+    }
+  });
+  assert.ok(heading > 0);
+  const captain = heading + 3;
+  assert.equal(ws.getCell(captain, 1).value, "Player 1 (Captain)");
+  assert.equal(ws.getCell(captain, 2).value, "cap");
+  const values = ws.getRow(captain).values as unknown[];
+  assert.ok(values.includes("AAA") && values.includes("Hero") && values.includes("333333333333333333"));
+  assert.equal(ws.getCell(captain + 2, 2).value ?? null, null);
+});
+
+test("podium picks find the member's registered team, one place each", async () => {
+  const { podiumTeams } = await import("../src/commands/tournament/salary.js");
+  const roster = [
+    { teamName: "Alpha", players: [{ slot: 1, discordTag: "a", discordId: "1", gameName: "A1", gameId: "G1", currentTitle: "Legend" }], extra: [] },
+    { teamName: "", players: [{ slot: 0, discordTag: "solo_cap", discordId: "2", gameName: "", gameId: "G2", currentTitle: "" }], extra: [] },
+  ];
+  // Picks are Discord IDs of any member; the team is found by its players.
+  const ok = podiumTeams(roster, ["1", null, "2"]);
+  assert.ok("teams" in ok);
+  assert.deepEqual(
+    ok.teams.map((team) => [team.place, team.team, team.players[0]?.name]),
+    [
+      [1, "Alpha", "A1"],
+      [3, "solo_cap", "solo_cap"],
+    ],
+  );
+  assert.ok("error" in podiumTeams(roster, ["999", null, null]));
+  assert.ok("error" in podiumTeams(roster, ["1", "1", null]));
 });
 
 test("per-match formats pay one unit per match", async () => {
@@ -208,6 +315,10 @@ test("formulas carry their value, so the sheet reads right in Protected View", a
   assert.equal(result("L16"), "195AC");
   assert.equal(result("E17"), 3);
   assert.equal(result("J17"), 3 * 325);
+  // Under 1000 gold the conversion starts on Gold, not Artcoin.
+  assert.equal(ws.getCell("K16").value, "Artcoin");
+  assert.equal(ws.getCell("K17").value, "Gold");
+  assert.equal(result("L17"), "975HD");
   assert.equal(result("F7"), 1);
   assert.equal(ws.getCell("C16").numFmt, "0");
   const matches = wb.getWorksheet("Matches")!;
@@ -330,4 +441,13 @@ test("winner blocks fill the prize of each place under Prizepool, players stay e
     ["Legend", 2500, 15000, 30, null],
   );
   assert.equal(ws.getCell(captain, 2).value ?? null, null);
+});
+
+test("conversion starts on Gold under 1000 gold, Artcoin from 1000", async () => {
+  const { defaultConversion, defaultSalary } = await import("../src/commands/tournament/salary-book.js");
+  assert.equal(defaultConversion(0), "Gold");
+  assert.equal(defaultConversion(999), "Gold");
+  assert.equal(defaultConversion(1000), "Artcoin");
+  assert.equal(defaultSalary(975), "975HD");
+  assert.equal(defaultSalary(1950), "195AC");
 });
