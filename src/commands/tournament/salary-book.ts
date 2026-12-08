@@ -25,11 +25,15 @@ const GRID: Partial<Borders> = { top: HAIR, left: HAIR, bottom: HAIR, right: HAI
 
 export const MATCHES_SHEET = "Matches";
 export const TEAMS_SHEET = "Teams";
-export const LINKS_SHEET = "Links";
 const MATCHES_FIRST_ROW = 5;
+
+/** Whole numbers, no thousands separator: 2500, never 2.500 or 2,500. */
+const NUMBER = "0";
 
 export const TITLE_OPTIONS = ["Legend", "Hero", "None"] as const;
 export const CONVERSION_OPTIONS = ["Artcoin", "Gold", "VIP + AC", "VIP + Gold", "Other"] as const;
+/** Link Upload is plain Yes / No text: a TRUE / FALSE list types text in a Spanish Excel, which the formulas miss. */
+export const LINK_UPLOAD_OPTIONS = ["Yes", "No"] as const;
 
 export type SalaryMatchLine = {
   round: string;
@@ -38,11 +42,9 @@ export type SalaryMatchLine = {
   score: string | null;
   judge: string;
   recorder: string;
-  /** Null when no recorder worked the match: the box stays empty. */
-  updateSalary: boolean | null;
+  /** Link Upload: Yes pays the recorder (the default), No does not. Null when no recorder worked the match. */
+  linkUpload: boolean | null;
   remarks: string;
-  scheduledBy: string;
-  links: string[];
 };
 
 export type SalaryStaffLine = { name: string; gameId: string };
@@ -72,6 +74,10 @@ export type SalaryBookInput = {
 
 export const ORGANISER_ROWS = 2;
 export const HELPER_ROWS = 3;
+export const BANNER_ROWS = 1;
+
+/** Default salary in gold per row of each block; the org can change it on the sheet. */
+export const OFFICER_SALARY = { organiser: 26000, helper: 10000, banner: 5000 } as const;
 
 function solid(argb: string): Fill {
   return { type: "pattern", pattern: "solid", fgColor: { argb } };
@@ -130,8 +136,12 @@ function headerRow(ws: Worksheet, row: number, labels: string[], startCol = 1): 
   ws.getRow(row).height = 34;
 }
 
-function formula(cell: Cell, expression: string): void {
-  cell.value = { formula: expression };
+/**
+ * A formula with its value already worked out. Excel shows the stored value until it recalculates
+ * (never, in Protected View), so the sheet reads right the moment it opens.
+ */
+function formula(cell: Cell, expression: string, result: string | number | boolean): void {
+  cell.value = { formula: expression, result } as Cell["value"];
 }
 
 function text(cell: Cell, value: string): void {
@@ -154,34 +164,95 @@ function placeLabel(place: 1 | 2 | 3): string {
   return place === 1 ? "1ST PLACE" : place === 2 ? "2ND PLACE" : "3RD PLACE";
 }
 
-/** Paid units of one row: games for 4vs4 / 5vs5, one per match for the rest. */
-export function unitsFormula(payMode: PayMode, row: number): string {
-  if (payMode === "per_game") {
-    return `IFERROR(VALUE(TRIM(LEFT(D${row},FIND("-",D${row})-1)))+VALUE(TRIM(MID(D${row},FIND("-",D${row})+1,10))),0)`;
-  }
-  return `IF(D${row}="",0,1)`;
+export const DEFAULT_WIN_REMARK = "Default win";
+
+function isDefaultWinRemark(remarks: string): boolean {
+  const value = remarks.trim().toLowerCase();
+  return value === DEFAULT_WIN_REMARK.toLowerCase() || value === "dw";
 }
 
-/** Staff-sheet formulas that read the Matches sheet. The checkbox only gates the recorder side. */
+/**
+ * Paid units of one row: games for 4vs4 / 5vs5, one per match for the rest. A default win (DW) is not
+ * paid, so it counts 0 for judge and recorder.
+ */
+export function unitsFormula(payMode: PayMode, row: number): string {
+  const units =
+    payMode === "per_game"
+      ? `IFERROR(VALUE(TRIM(LEFT(D${row},FIND("-",D${row})-1)))+VALUE(TRIM(MID(D${row},FIND("-",D${row})+1,10))),0)`
+      : `IF(D${row}="",0,1)`;
+  return `IF(OR(H${row}="${DEFAULT_WIN_REMARK}",H${row}="DW"),0,${units})`;
+}
+
+/** The same paid units the formula gives, worked out here. */
+export function unitsOf(payMode: PayMode, score: string | null, remarks = ""): number {
+  if (!score || isDefaultWinRemark(remarks)) {
+    return 0;
+  }
+  if (payMode !== "per_game") {
+    return 1;
+  }
+  const [left, right] = score.split("-").map((part) => Number.parseInt(part.trim(), 10));
+  return Number.isFinite(left) && Number.isFinite(right) ? left! + right! : 0;
+}
+
+/**
+ * Staff-sheet formulas that read the Matches sheet. Link Upload only gates the recorder side. When the
+ * judge and the recorder are the same person (Judge = Recorder on the row), a ticked row pays the
+ * Judge + Recorder rate and an unticked one pays judge only.
+ */
 export function staffFormulas(row: number, lastMatchRow: number): { judge: string; recorder: string; dual: string } {
   const range = (column: string) => `'${MATCHES_SHEET}'!$${column}$${MATCHES_FIRST_ROW}:$${column}$${lastMatchRow}`;
   const units = range("I");
   const judge = range("E");
   const recorder = range("F");
   const update = range("G");
-  const same = range("J");
   const name = `$A${row}`;
+  const guard = (sum: string) => `IF(${name}="",0,${sum})`;
   return {
-    judge: `SUMIFS(${units},${judge},${name},${same},FALSE)+SUMIFS(${units},${judge},${name},${same},TRUE,${update},FALSE)`,
-    recorder: `SUMIFS(${units},${recorder},${name},${same},FALSE,${update},TRUE)`,
-    dual: `SUMIFS(${units},${judge},${name},${same},TRUE,${update},TRUE)`,
+    judge: guard(`SUMPRODUCT((${judge}=${name})*(1-(${judge}=${recorder})*(${update}="Yes"))*${units})`),
+    recorder: guard(`SUMPRODUCT((${recorder}=${name})*(${judge}<>${recorder})*(${update}="Yes")*${units})`),
+    dual: guard(`SUMPRODUCT((${judge}=${name})*(${judge}=${recorder})*(${update}="Yes")*${units})`),
   };
 }
 
-/** ArtCoin has no fractions: 975 gold is 97 AC, never 98. */
-export function finalSalaryFormula(row: number): string {
-  const total = `J${row}`;
-  const mode = `K${row}`;
+/** What each person worked, as the staff formulas count it from the Matches rows. */
+export function staffWork(
+  name: string,
+  matches: SalaryMatchLine[],
+  payMode: PayMode,
+): { judge: number; recorder: number; dual: number } {
+  const work = { judge: 0, recorder: 0, dual: 0 };
+  for (const line of matches) {
+    const units = unitsOf(payMode, line.score, line.remarks);
+    const same = line.judge !== "" && line.judge === line.recorder;
+    const update = line.linkUpload === true;
+    if (line.judge === name) {
+      if (!same || !update) {
+        work.judge += units;
+      } else {
+        work.dual += units;
+      }
+    }
+    if (line.recorder === name && !same && update) {
+      work.recorder += units;
+    }
+  }
+  return work;
+}
+
+/** The final salary text the formula gives for the default conversion, Artcoin. */
+export function artcoinSalary(gold: number): string {
+  return `${Math.trunc(gold / 10)}AC`;
+}
+
+/** Staff Works shows this instead of an amount when the person is also an organizer or helper. */
+export const PAID_AS_OFFICER = "Paid in Org / Helper / Banner";
+
+/**
+ * Final salary from a gold total and a conversion cell (Staff Works: J and K of the row).
+ * ArtCoin has no fractions: 975 gold is 97 AC, never 98.
+ */
+export function finalSalaryFormula(total: string, mode: string): string {
   return (
     `IF(${mode}="Artcoin",INT(${total}/10)&"AC",` +
     `IF(${mode}="Gold",ROUND(${total},0)&"HD",` +
@@ -204,7 +275,7 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
   subtitle(ws, "A3:M3", `${input.serverName} · Staff salary · Generated ${input.generatedLabel}`);
   ws.getRow(3).height = 20;
 
-  // Header band: black behind the logo, details and summary panels.
+  // Header band: black behind the logo and the details panel.
   for (let row = 4; row <= 13; row += 1) {
     for (let col = 1; col <= 13; col += 1) {
       ws.getCell(row, col).fill = solid(BLACK);
@@ -226,10 +297,11 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
   // Tournament details.
   section(ws, "D4:G4", "TOURNAMENT DETAILS");
   const teamsRange = `'${TEAMS_SHEET}'!$A$5:$A$${Math.max(5, 4 + input.teams.length)}`;
-  const details: Array<[string, string | { formula: string } | { text: string; hyperlink: string }]> = [
+  type Detail = string | { formula: string; result: number } | { text: string; hyperlink: string };
+  const details: Array<[string, Detail]> = [
     ["Name of tournament", input.tournamentName],
     ["Tournament format", input.format || "—"],
-    ["Number of teams", { formula: `COUNTA(${teamsRange})` }],
+    ["Number of teams", { formula: `COUNTA(${teamsRange})`, result: input.teams.length }],
     ["Server", input.serverName],
     ["Start date", input.startDate ?? "—"],
     ["End date", input.endDate ?? "—"],
@@ -276,29 +348,38 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
   ]);
   const staffFirst = staffHeader + 1;
   const staffRows = input.staff.length > 0 ? input.staff : [{ name: "", gameId: "" }];
+  const staffGold: number[] = [];
+  const totals = { judge: 0, recorder: 0, dual: 0, gold: 0 };
   staffRows.forEach((person, index) => {
     const row = staffFirst + index;
     const zebra = index % 2 === 1;
     const formulas = staffFormulas(row, lastMatchRow);
+    const work = person.name ? staffWork(person.name, input.matches, input.payMode) : { judge: 0, recorder: 0, dual: 0 };
+    const gold = work.judge * input.rates.judge + work.recorder * input.rates.recorder + work.dual * input.rates.dual;
+    totals.judge += work.judge;
+    totals.recorder += work.recorder;
+    totals.dual += work.dual;
+    totals.gold += gold;
+    staffGold.push(gold);
     for (let col = 1; col <= 13; col += 1) {
       bodyCell(ws.getCell(row, col), zebra, col === 1 || col === 13 ? "left" : "center");
     }
     ws.getCell(row, 1).value = person.name;
     text(ws.getCell(row, 2), person.gameId);
-    formula(ws.getCell(row, 3), formulas.judge);
+    formula(ws.getCell(row, 3), formulas.judge, work.judge);
     ws.getCell(row, 4).value = input.rates.judge;
-    formula(ws.getCell(row, 5), formulas.recorder);
+    formula(ws.getCell(row, 5), formulas.recorder, work.recorder);
     ws.getCell(row, 6).value = input.rates.recorder;
-    formula(ws.getCell(row, 7), formulas.dual);
+    formula(ws.getCell(row, 7), formulas.dual, work.dual);
     ws.getCell(row, 8).value = input.rates.dual;
-    formula(ws.getCell(row, 10), `C${row}*D${row}+E${row}*F${row}+G${row}*H${row}+N(I${row})`);
+    formula(ws.getCell(row, 10), `C${row}*D${row}+E${row}*F${row}+G${row}*H${row}+N(I${row})`, gold);
     ws.getCell(row, 11).value = "Artcoin";
     ws.getCell(row, 11).font = font(TEXT, { bold: true });
     list(ws.getCell(row, 11), CONVERSION_OPTIONS);
-    formula(ws.getCell(row, 12), finalSalaryFormula(row));
+    // Final Salary (column L) is written once the organizer and helper rows exist: see below.
     ws.getCell(row, 12).font = font(TEXT, { bold: true });
     for (const col of [3, 4, 5, 6, 7, 8, 9, 10]) {
-      ws.getCell(row, col).numFmt = "#,##0";
+      ws.getCell(row, col).numFmt = NUMBER;
     }
     ws.getRow(row).height = 20;
   });
@@ -311,73 +392,87 @@ function buildSalarySheet(wb: Workbook, input: SalaryBookInput, lastMatchRow: nu
     cell.alignment = { vertical: "middle", horizontal: col === 1 ? "left" : "center", indent: col === 1 ? 1 : 0 };
   }
   ws.getCell(totalRow, 1).value = "TOTAL";
-  for (const [col, letter] of [
-    [3, "C"],
-    [5, "E"],
-    [7, "G"],
-    [9, "I"],
-    [10, "J"],
+  for (const [col, letter, result] of [
+    [3, "C", totals.judge],
+    [5, "E", totals.recorder],
+    [7, "G", totals.dual],
+    [9, "I", 0],
+    [10, "J", totals.gold],
   ] as const) {
-    formula(ws.getCell(totalRow, col), `SUM(${letter}${staffFirst}:${letter}${staffLast})`);
-    ws.getCell(totalRow, col).numFmt = "#,##0";
+    formula(ws.getCell(totalRow, col), `SUM(${letter}${staffFirst}:${letter}${staffLast})`, result);
+    ws.getCell(totalRow, col).numFmt = NUMBER;
   }
   ws.getRow(totalRow).height = 22;
 
-  // Salary summary, next to the details. It reads the staff block above, so it comes after it.
-  section(ws, "I4:M4", "SALARY SUMMARY");
-  const matchRange = (column: string) => `'${MATCHES_SHEET}'!$${column}$${MATCHES_FIRST_ROW}:$${column}$${lastMatchRow}`;
-  const summary: Array<[string, string | { formula: string }]> = [
-    ["Rates (judge · recorder · both)", `${input.rates.judge} · ${input.rates.recorder} · ${input.rates.dual} ${per}`],
-    ["Matches on the bracket", { formula: `COUNTA(${matchRange("C")})` }],
-    ["Matches with a score", { formula: `COUNTIF(${matchRange("D")},"?*")` }],
-    ["Recordings not counted", { formula: `COUNTIFS(${matchRange("F")},"?*",${matchRange("G")},FALSE)` }],
-    ["Staff paid", { formula: `COUNTIF(J${staffFirst}:J${staffLast},">0")` }],
-    ["Total gold", { formula: `SUM(J${staffFirst}:J${staffLast})` }],
-  ];
-  summary.forEach(([label, value], index) => {
-    const row = 5 + index;
-    ws.mergeCells(`I${row}:K${row}`);
-    ws.mergeCells(`L${row}:M${row}`);
-    const labelCell = ws.getCell(`I${row}`);
-    labelCell.value = label;
-    paint(labelCell, SAND, TEXT, { bold: true });
-    labelCell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
-    labelCell.border = GRID;
-    const valueCell = ws.getCell(`L${row}`);
-    valueCell.value = value;
-    const last = index === summary.length - 1;
-    paint(valueCell, last ? BLACK : WHITE, last ? GOLD : TEXT, { bold: true });
-    valueCell.alignment = { vertical: "middle", horizontal: "center" };
-    valueCell.border = GRID;
-    valueCell.numFmt = "#,##0";
-  });
-
-  // Organizers and helpers: left empty for the org to fill. Schedules taken counts once a name is typed.
+  // Organizers and helpers: filled by hand. When a name typed here also sits in Staff Works, its staff gold
+  // is added to the officer's salary, and Staff Works stops paying it so nobody is paid twice.
+  const staffNames = `$A$${staffFirst}:$A$${staffLast}`;
+  const staffTotals = `$J$${staffFirst}:$J$${staffLast}`;
+  const officerNames: string[] = [];
   let row = totalRow + 2;
-  const officers = (heading: string, label: (index: number) => string, rows: number) => {
-    section(ws, `A${row}:I${row}`, heading);
+  const officers = (heading: string, label: (index: number) => string, rows: number, salary: number) => {
+    section(ws, `A${row}:M${row}`, heading);
     row += 1;
-    headerRow(ws, row, ["Sl. No.", "Name", "Salary", "MW ID", "DC ID", "No. of Schedules\nTaken", "Remarks"]);
-    ws.mergeCells(`G${row}:I${row}`);
+    headerRow(ws, row, [
+      "Sl. No.",
+      "Name",
+      "Salary\n(Gold)",
+      "Staff Work\n(Gold)",
+      "Total Amount\nof Gold",
+      "Conversion\n1000HD = 100AC",
+      "Final Salary",
+      "MW ID",
+      "DC ID",
+      "Remarks",
+    ]);
+    ws.mergeCells(`J${row}:M${row}`);
     row += 1;
+    const first = row;
     for (let index = 0; index < rows; index += 1) {
       const zebra = index % 2 === 1;
-      for (let col = 1; col <= 9; col += 1) {
-        bodyCell(ws.getCell(row, col), zebra, col === 1 || col === 7 ? "left" : "center");
+      for (let col = 1; col <= 13; col += 1) {
+        bodyCell(ws.getCell(row, col), zebra, col === 1 || col === 10 ? "left" : "center");
       }
-      ws.mergeCells(`G${row}:I${row}`);
+      ws.mergeCells(`J${row}:M${row}`);
       ws.getCell(row, 1).value = label(index);
-      ws.getCell(row, 3).numFmt = "#,##0";
-      ws.getCell(row, 4).numFmt = "@";
-      ws.getCell(row, 5).numFmt = "@";
-      formula(ws.getCell(row, 6), `IF(B${row}="","",COUNTIF(${matchRange("K")},B${row}))`);
+      ws.getCell(row, 3).value = salary;
+      ws.getCell(row, 3).numFmt = NUMBER;
+      formula(ws.getCell(row, 4), `IF(B${row}="",0,SUMIF(${staffNames},B${row},${staffTotals}))`, 0);
+      ws.getCell(row, 4).numFmt = NUMBER;
+      formula(ws.getCell(row, 5), `N(C${row})+D${row}`, salary);
+      ws.getCell(row, 5).numFmt = NUMBER;
+      ws.getCell(row, 6).value = "Artcoin";
+      ws.getCell(row, 6).font = font(TEXT, { bold: true });
+      list(ws.getCell(row, 6), CONVERSION_OPTIONS);
+      formula(ws.getCell(row, 7), `IF(B${row}="","",${finalSalaryFormula(`E${row}`, `F${row}`)})`, "");
+      ws.getCell(row, 7).font = font(TEXT, { bold: true });
+      ws.getCell(row, 8).numFmt = "@";
+      ws.getCell(row, 9).numFmt = "@";
       ws.getRow(row).height = 20;
       row += 1;
     }
+    officerNames.push(`$B$${first}:$B$${row - 1}`);
     row += 1;
   };
-  officers("ORGANIZERS", (index) => (index === 0 ? "Head Organizer" : `Organizer ${index + 1}`), ORGANISER_ROWS);
-  officers("HELPERS", (index) => `Helper ${index + 1}`, HELPER_ROWS);
+  officers(
+    "ORGANIZERS",
+    (index) => (index === 0 ? "Head Organizer" : `Organizer ${index + 1}`),
+    ORGANISER_ROWS,
+    OFFICER_SALARY.organiser,
+  );
+  officers("HELPERS", (index) => `Helper ${index + 1}`, HELPER_ROWS, OFFICER_SALARY.helper);
+  officers("BANNER DESIGNER", () => "Banner Designer", BANNER_ROWS, OFFICER_SALARY.banner);
+
+  // Staff Works final salary: the amount, unless the person is listed as an organizer or helper.
+  const listedAsOfficer = (cell: string) => officerNames.map((range) => `COUNTIF(${range},${cell})`).join("+");
+  staffRows.forEach((person, index) => {
+    const staffRow = staffFirst + index;
+    formula(
+      ws.getCell(staffRow, 12),
+      `IF($A${staffRow}="","",IF(${listedAsOfficer(`$A${staffRow}`)}>0,"${PAID_AS_OFFICER}",${finalSalaryFormula(`J${staffRow}`, `K${staffRow}`)}))`,
+      person.name ? artcoinSalary(staffGold[index] ?? 0) : "",
+    );
+  });
 
   // Podium: one block per place, sized by the format plus the substitutes asked for. Players are left
   // empty; the prize columns under Prizepool follow the prize table (format and number of teams).
@@ -473,8 +568,8 @@ export function prizeColumnsOf(plan: PrizePlan, place: 1 | 2 | 3): PrizeColumn[]
   if (plan.columns.title) {
     columns.push({ label: "Title", numFmt: "@", value: (prize) => prize.title });
   }
-  columns.push({ label: "AC", numFmt: "#,##0", value: (prize) => prize.ac });
-  columns.push({ label: "HD", numFmt: "#,##0", value: (prize) => prize.hd });
+  columns.push({ label: "AC", numFmt: NUMBER, value: (prize) => prize.ac });
+  columns.push({ label: "HD", numFmt: NUMBER, value: (prize) => prize.hd });
   if (plan.columns.premium) {
     columns.push({ label: "Premium\n(days)", numFmt: "0", value: (prize) => prize.premiumDays });
   }
@@ -492,14 +587,14 @@ function buildMatchesSheet(wb: Workbook, input: SalaryBookInput): void {
     views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
     properties: { tabColor: { argb: CRIMSON } },
   });
-  [8, 18, 38, 10, 20, 20, 12, 34, 12, 12, 20].forEach((width, index) => {
+  [8, 18, 38, 10, 20, 20, 12, 34, 12].forEach((width, index) => {
     ws.getColumn(index + 1).width = width;
   });
-  title(ws, "A1:K2", `${input.tournamentName} · Matches`);
+  title(ws, "A1:I2", `${input.tournamentName} · Matches`);
   subtitle(
     ws,
-    "A3:K3",
-    "Untick Update Salary when the recorder did not upload the video: the row turns orange and that recorder is not paid for it.",
+    "A3:I3",
+    "Every match is paid by default. Set Link Upload to No when the recorder did not upload the video: the row turns orange and that recorder is not paid for it. Default wins are not paid.",
   );
   ws.getRow(3).height = 30;
   headerRow(ws, 4, [
@@ -509,18 +604,16 @@ function buildMatchesSheet(wb: Workbook, input: SalaryBookInput): void {
     "Score",
     "Judge",
     "Recorder",
-    "Update\nSalary",
+    "Link\nUpload",
     "Remarks",
     input.payMode === "per_game" ? "Paid\nGames" : "Paid\nMatches",
-    "Same\nStaff",
-    "Scheduled By",
   ]);
 
   const rows = input.matches;
   rows.forEach((line, index) => {
     const row = MATCHES_FIRST_ROW + index;
     const zebra = index % 2 === 1;
-    for (let col = 1; col <= 11; col += 1) {
+    for (let col = 1; col <= 9; col += 1) {
       bodyCell(ws.getCell(row, col), zebra, col === 3 || col === 8 ? "left" : "center");
     }
     ws.getCell(row, 1).value = index + 1;
@@ -530,27 +623,25 @@ function buildMatchesSheet(wb: Workbook, input: SalaryBookInput): void {
     ws.getCell(row, 5).value = line.judge;
     ws.getCell(row, 6).value = line.recorder;
     const update = ws.getCell(row, 7);
-    if (line.updateSalary != null) {
-      update.value = line.updateSalary;
+    if (line.linkUpload != null) {
+      update.value = line.linkUpload ? "Yes" : "No";
     }
-    list(update, ["TRUE", "FALSE"]);
+    list(update, LINK_UPLOAD_OPTIONS);
     update.font = font(TEXT, { bold: true });
     ws.getCell(row, 8).value = line.remarks;
-    formula(ws.getCell(row, 9), unitsFormula(input.payMode, row));
-    formula(ws.getCell(row, 10), `AND(E${row}<>"",E${row}=F${row})`);
-    ws.getCell(row, 11).value = line.scheduledBy;
+    formula(ws.getCell(row, 9), unitsFormula(input.payMode, row), unitsOf(input.payMode, line.score, line.remarks));
     ws.getRow(row).height = 20;
   });
 
   const last = Math.max(MATCHES_FIRST_ROW, MATCHES_FIRST_ROW + rows.length - 1);
-  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: last, column: 11 } };
+  ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: last, column: 9 } };
   ws.addConditionalFormatting({
-    ref: `A${MATCHES_FIRST_ROW}:K${last}`,
+    ref: `A${MATCHES_FIRST_ROW}:I${last}`,
     rules: [
       {
         type: "expression",
         priority: 1,
-        formulae: [`AND($F${MATCHES_FIRST_ROW}<>"",$G${MATCHES_FIRST_ROW}=FALSE)`],
+        formulae: [`AND($F${MATCHES_FIRST_ROW}<>"",$G${MATCHES_FIRST_ROW}="No")`],
         style: {
           fill: { type: "pattern", pattern: "solid", bgColor: { argb: ORANGE } },
           font: { color: { argb: ORANGE_TEXT }, bold: true },
@@ -586,48 +677,6 @@ function buildTeamsSheet(wb: Workbook, input: SalaryBookInput): void {
   });
 }
 
-function buildLinksSheet(wb: Workbook, input: SalaryBookInput): void {
-  const ws = wb.addWorksheet(LINKS_SHEET, {
-    views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
-    properties: { tabColor: { argb: CRIMSON } },
-  });
-  const slots = Math.max(1, ...input.matches.map((line) => line.links.length));
-  const columns = 4 + slots;
-  [8, 18, 38, 20].forEach((width, index) => {
-    ws.getColumn(index + 1).width = width;
-  });
-  for (let index = 0; index < slots; index += 1) {
-    ws.getColumn(5 + index).width = 44;
-  }
-  const lastLetter = ws.getColumn(columns).letter;
-  title(ws, `A1:${lastLetter}2`, `${input.tournamentName} · Video Links`);
-  subtitle(ws, `A3:${lastLetter}3`, "One row per match, in bracket order. Empty when no video was uploaded.");
-  headerRow(ws, 4, [
-    "Sl. No.",
-    "Round",
-    "Match",
-    "Recorder",
-    ...Array.from({ length: slots }, (_, index) => (slots === 1 ? "Video" : `Video ${index + 1}`)),
-  ]);
-  input.matches.forEach((line, index) => {
-    const row = 5 + index;
-    const zebra = index % 2 === 1;
-    for (let col = 1; col <= columns; col += 1) {
-      bodyCell(ws.getCell(row, col), zebra, col === 3 || col > 4 ? "left" : "center");
-    }
-    ws.getCell(row, 1).value = index + 1;
-    ws.getCell(row, 2).value = line.round;
-    ws.getCell(row, 3).value = line.match;
-    ws.getCell(row, 4).value = line.recorder;
-    line.links.forEach((link, offset) => {
-      const cell = ws.getCell(row, 5 + offset);
-      cell.value = { text: link, hyperlink: link };
-      cell.font = font(LINK, { underline: true });
-    });
-    ws.getRow(row).height = 20;
-  });
-}
-
 export async function buildSalaryBook(input: SalaryBookInput): Promise<Buffer> {
   const wb = new Workbook();
   wb.creator = input.serverName;
@@ -638,7 +687,6 @@ export async function buildSalaryBook(input: SalaryBookInput): Promise<Buffer> {
   buildSalarySheet(wb, input, lastMatchRow);
   buildMatchesSheet(wb, input);
   buildTeamsSheet(wb, input);
-  buildLinksSheet(wb, input);
 
   const data = await wb.xlsx.writeBuffer();
   return Buffer.from(data as ArrayBuffer);

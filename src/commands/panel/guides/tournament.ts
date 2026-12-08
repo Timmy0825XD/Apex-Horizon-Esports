@@ -108,16 +108,17 @@ export const tournamentGuides: GuideBook = {
     steps: [
       "Pick the tournament. Add `substitutes` if the winning teams need rows for them.",
       "The bot reads the bracket and builds the salary sheet: every match from the first to the last, with its score, judge, and recorder.",
-      "Judges and recorders are paid by formula from the **Matches** sheet. Untick **Update Salary** on a row when the recorder did not upload the video: the row turns orange and that recorder is not paid for it.",
+      "Judges and recorders are paid by formula from the **Matches** sheet. Every match counts by default. Set **Link Upload** to *No* when the recorder did not upload the video: the row turns orange and that recorder is not paid for it. **Default win** rows are not paid.",
     ],
     options: {
       tournament: pickTournament,
       substitutes: "Extra player rows in each winner block. Empty means none.",
     },
     notes: [
-      "Organizers, helpers, and winner players come empty, ready to fill in.",
+      "Organizers (26000 gold), helpers (10000) and the banner designer (5000) come with their default salary and an empty name, ready to fill in.",
       "Prizes under **Prizepool** follow the format and the number of teams. **Item / Ship** is left for you.",
-      "It also has a **Teams** sheet and a **Links** sheet with the videos of each match.",
+      "It also has a **Teams** sheet with every registered team.",
+      "If Excel opens it in Protected View, press **Enable Editing** to use the lists and recalculate.",
       "It only reads. Nothing changes.",
     ],
     related: ["tournament report", "staff work"],
